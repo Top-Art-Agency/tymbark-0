@@ -36,9 +36,10 @@ main{max-width:1240px;margin:0 auto;padding:20px 16px 60px}
 @media(max-width:820px){.cols{grid-template-columns:minmax(0,1fr)}}
 .col{border-radius:18px;padding:18px;background:var(--t)}
 .col[data-p="1"]{--c:var(--p1);--t:var(--p1t)}
-.col[data-p="2"]{--c:var(--p2);--t:var(--p2t);background:var(--t) url(bottles.png) right 14px top 70px/150px auto no-repeat}
-.col[data-p="2"] p.d{padding-right:150px}
-@media(max-width:480px){.col[data-p="2"]{background-size:100px auto}.col[data-p="2"] p.d{padding-right:96px}}
+.col[data-p="2"]{--c:var(--p2);--t:var(--p2t)}
+.btl{float:right;width:130px;height:auto;margin:6px 0 8px 14px}
+@media(max-width:480px){.btl{width:90px}}
+.chips{clear:both}
 .colh{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .col h2{margin:0;font:700 28px/1.05 var(--hd);text-transform:uppercase;color:var(--c)}
 .col .num{font:700 15px/1 var(--hd);color:var(--red)}
