@@ -1,0 +1,257 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, collection, doc, onSnapshot, addDoc, updateDoc, getDocs, deleteDoc, query, orderBy, writeBatch } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const AREAS = {
+  1: ["Półki / ASO", "POSM", "Narzędzia egzekucji", "Strefa kasy", "Lodówka", "Ekspozycje dodatkowe", "Oprawa / klimat", "Inne"],
+  2: ["Mocktail bar / degustacje", "Gry i aktywacje", "Chill / relaks", "Wellness / zdrowie", "Strefa foto", "Gadżety", "Oprawa / klimat", "Inne"]
+};
+const STAT = ["Nowy", "Do dyskusji", "Zaakceptowany", "Odrzucony"];
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = t => t ? new Date(t).toLocaleString("pl-PL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+const isImg = u => typeof u === "string" && u.startsWith("data:image/");
+
+const ideas = new Map();
+const filt = { 1: null, 2: null };
+let q = "", db = null, cur = null, loaded = false;
+let photos = [];          // [{id?, thumb, full, isNew}]
+let removed = [];         // ids zdjęć do usunięcia przy zapisie
+let me = "";
+try { me = localStorage.getItem("bp-name") || ""; } catch (e) {}
+
+/* ---------- imię ---------- */
+function showName() { $("who").textContent = me ? "Ty: " + me : "Podaj imię"; }
+function askName() { $("nI").value = me; $("nov").hidden = false; setTimeout(() => $("nI").focus(), 30); }
+$("nfm").addEventListener("submit", e => {
+  e.preventDefault(); me = $("nI").value.trim(); if (!me) return;
+  try { localStorage.setItem("bp-name", me); } catch (err) {}
+  $("nov").hidden = true; showName();
+});
+$("who").onclick = askName;
+showName();
+const needName = () => { if (!me) { askName(); return true; } return false; };
+
+/* ---------- renderowanie ---------- */
+function chips(p) {
+  const used = new Set([...ideas.values()].filter(i => !i.deleted && i.pion == p).map(i => i.area));
+  $("f" + p).innerHTML = ['<button class="chip" data-f="' + p + '" data-v="" aria-pressed="' + (!filt[p]) + '">Wszystkie</button>']
+    .concat(AREAS[p].filter(a => used.has(a)).map(a => '<button class="chip" data-f="' + p + '" data-v="' + esc(a) + '" aria-pressed="' + (filt[p] === a) + '">' + esc(a) + "</button>")).join("");
+}
+function card(i) {
+  const n = i.photoCount || 0, c = (i.comments || []).length;
+  return '<button class="card" data-id="' + esc(i.id) + '">' + (isImg(i.cover) ? '<img loading="lazy" alt="" src="' + esc(i.cover) + '">' : "") +
+    '<div class="cb"><h3>' + esc(i.title) + "</h3>" + (i.desc ? "<p>" + esc(i.desc) + "</p>" : "") +
+    '<div class="meta"><span class="tag">' + esc(i.area || "Inne") + '</span><span class="pill s-' + esc((i.status || "Nowy").replace(/ /g, "-")) + '">' + esc(i.status || "Nowy") + "</span>" +
+    (i.who ? "<span>" + esc(i.who) + "</span>" : "") + (n > 1 ? "<span>" + n + " zdj.</span>" : "") + (c ? "<span>" + c + " kom.</span>" : "") + "</div></div></button>";
+}
+function render() {
+  if (!loaded) return;
+  const ql = q.toLowerCase();
+  const total = [...ideas.values()].length;
+  for (const p of [1, 2]) {
+    chips(p);
+    const list = [...ideas.values()].filter(i => !i.deleted && i.pion == p && (!filt[p] || i.area === filt[p]) &&
+      (!ql || [i.title, i.desc, i.who, i.area].join(" ").toLowerCase().includes(ql))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    $("c" + p).innerHTML = list.length ? list.map(card).join("") :
+      '<div class="empty">' + (ql || filt[p] ? "Nic nie pasuje do filtra." : "Jeszcze nie ma pomysłów. Dodaj pierwszy!") +
+      (!total && p === 1 ? '<br><button class="seed" id="seed" type="button">Wczytaj 14 pomysłów z maili</button>' : "") + "</div>";
+  }
+  renderHist();
+}
+function renderHist() {
+  const ev = [];
+  for (const i of ideas.values()) for (const l of (i.log || [])) ev.push({ ...l, id: i.id, title: i.title, pion: i.pion, deleted: i.deleted });
+  ev.sort((a, b) => (b.at || 0) - (a.at || 0));
+  $("hl").innerHTML = ev.slice(0, 300).map(e => "<li><time>" + esc(fmt(e.at)) + "</time><span><b>" + esc(e.who || "?") + "</b> · " + esc(e.what) +
+    ': <button class="lnk" data-id="' + esc(e.id) + '">' + esc(e.title) + '</button> <span style="color:var(--mute);font-size:13px">(Pion ' + esc(e.pion) + ")</span></span>" +
+    (e.deleted && e.what === "usunięcie" ? '<button class="sm" data-restore="' + esc(e.id) + '">Przywróć</button>' : "<span></span>") + "</li>").join("") || "<li><span>Brak zmian.</span></li>";
+}
+
+/* ---------- okno pomysłu ---------- */
+function fillAreas(p, v) { $("fA").innerHTML = AREAS[p].map(a => "<option" + (a === v ? " selected" : "") + ">" + esc(a) + "</option>").join(""); }
+function drawPh() {
+  $("ph").innerHTML = photos.map((p, k) => '<figure><img alt="Zdjęcie ' + (k + 1) + '" src="' + esc(p.thumb) + '" data-big="' + k + '"><button type="button" class="x" data-rm="' + k + '" aria-label="Usuń zdjęcie">×</button></figure>').join("") +
+    '<div class="up" id="upz" tabindex="0" role="button">+ Dodaj zdjęcia<br>(kliknij, upuść lub wklej)</div>';
+}
+function drawCm() {
+  const c = (cur && ideas.get(cur)?.comments) || [];
+  $("cm").innerHTML = c.map(x => "<li><small>" + esc(x.who || "?") + " · " + esc(fmt(x.at)) + "</small>" + esc(x.text) + "</li>").join("") ||
+    '<li style="background:none;padding:0;color:var(--mute)">Brak komentarzy.</li>';
+}
+async function openIdea(id, p) {
+  if (needName()) return;
+  cur = id || null; const i = id ? ideas.get(id) : null;
+  $("dt").textContent = i ? "Pomysł" : "Nowy pomysł – Pion " + p;
+  $("fT").value = i?.title || ""; $("fD").value = i?.desc || ""; $("fW").value = i ? (i.who || "") : me;
+  const pp = i ? i.pion : p; $("fP").value = String(pp); fillAreas(pp, i?.area || AREAS[pp][0]);
+  $("fS").innerHTML = STAT.map(s => "<option" + (s === (i?.status || "Nowy") ? " selected" : "") + ">" + s + "</option>").join("");
+  photos = []; removed = []; drawPh(); $("upm").textContent = ""; $("sm").textContent = "";
+  $("bDel").hidden = !i; $("cmw").hidden = !i; if (i) drawCm();
+  $("ov").hidden = false; setTimeout(() => (i ? $("bX") : $("fT")).focus(), 30);
+  if (i && i.photoCount) {
+    $("upm").textContent = "Wczytywanie zdjęć…";
+    try {
+      const s = await getDocs(query(collection(db, "ideas", id, "photos"), orderBy("at")));
+      if (cur !== id) return;
+      photos = s.docs.map(d => ({ id: d.id, thumb: d.data().thumb, full: d.data().full })).filter(p => isImg(p.thumb));
+      drawPh(); $("upm").textContent = "";
+    } catch (e) { $("upm").textContent = "Nie udało się wczytać zdjęć."; }
+  }
+}
+function closeDlg() { $("ov").hidden = true; cur = null; photos = []; removed = []; }
+const addLog = (i, what) => [...((i && i.log) || []), { at: Date.now(), who: me, what }].slice(-40);
+
+async function save(e) {
+  e.preventDefault(); if (!db || needName()) return;
+  const v = { title: $("fT").value.trim(), pion: +$("fP").value, area: $("fA").value, status: $("fS").value, desc: $("fD").value.trim(), who: $("fW").value.trim() };
+  if (!v.title) { $("fT").focus(); return; }
+  $("bS").disabled = true; $("sm").textContent = "Zapisywanie…";
+  try {
+    const newPh = photos.filter(p => p.isNew);
+    let id = cur, i = cur ? ideas.get(cur) : null;
+    const meta = { photoCount: photos.length, cover: photos[0]?.thumb || "" };
+    if (!id) {
+      const now = Date.now();
+      const ref = await addDoc(collection(db, "ideas"), { ...v, ...meta, createdAt: now, updatedAt: now, deleted: false, comments: [], log: [{ at: now, who: me, what: "dodanie pomysłu" }] });
+      id = ref.id;
+    } else {
+      const ch = [], L = { title: "nazwa", area: "obszar", status: "status", desc: "opis", who: "zgłaszający" };
+      for (const k in L) if ((i[k] || "") !== v[k]) ch.push(L[k]);
+      let what = ch.length ? "zmiana: " + ch.join(", ") : "";
+      if (i.pion !== v.pion) what = (what ? what + "; " : "") + "przeniesienie do Pionu " + v.pion;
+      if (newPh.length) what = (what ? what + "; " : "") + "dodanie zdjęć (" + newPh.length + ")";
+      if (removed.length) what = (what ? what + "; " : "") + "usunięcie zdjęć (" + removed.length + ")";
+      if (!what) { closeDlg(); return; }
+      await updateDoc(doc(db, "ideas", id), { ...v, ...meta, updatedAt: Date.now(), log: addLog(i, what) });
+    }
+    for (const [k, p] of newPh.entries()) {
+      $("sm").textContent = "Zapisywanie zdjęć " + (k + 1) + "/" + newPh.length + "…";
+      await addDoc(collection(db, "ideas", id, "photos"), { thumb: p.thumb, full: p.full, at: Date.now() + k, who: me });
+    }
+    for (const pid of removed) await deleteDoc(doc(db, "ideas", id, "photos", pid));
+    closeDlg();
+  } catch (err) { console.error(err); $("sm").textContent = "Nie udało się zapisać. Spróbuj ponownie."; }
+  finally { $("bS").disabled = false; }
+}
+
+/* ---------- zdjęcia: zmniejszanie do JPEG ---------- */
+async function toJpeg(file, max, maxLen) {
+  const b = await createImageBitmap(file);
+  const s = Math.min(1, max / Math.max(b.width, b.height));
+  const c = document.createElement("canvas"); c.width = Math.round(b.width * s); c.height = Math.round(b.height * s);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(b, 0, 0, c.width, c.height);
+  let qy = 0.82, out = c.toDataURL("image/jpeg", qy);
+  while (out.length > maxLen && qy > 0.35) { qy -= 0.1; out = c.toDataURL("image/jpeg", qy); }
+  return out.length > maxLen ? null : out;
+}
+async function addFiles(files) {
+  files = [...files].filter(f => f.type.startsWith("image/")); if (!files.length) return;
+  let n = 0;
+  for (const f of files) {
+    $("upm").textContent = "Przygotowywanie zdjęcia " + (n + 1) + "/" + files.length + "…";
+    try {
+      const full = await toJpeg(f, 1600, 900000), thumb = await toJpeg(f, 520, 60000);
+      if (!full || !thumb) throw 0;
+      photos.push({ full, thumb, isNew: true }); n++; drawPh();
+    } catch (e) { $("upm").textContent = "Nie udało się odczytać pliku " + f.name + "."; return; }
+  }
+  $("upm").textContent = "Dodano " + n + " – kliknij Zapisz, żeby je zachować.";
+}
+
+/* ---------- zdarzenia ---------- */
+document.addEventListener("click", async e => {
+  const t = e.target.closest("button,[data-big],#upz"); if (!t) return;
+  if (t.dataset.add) { openIdea(null, +t.dataset.add); return; }
+  if (t.classList.contains("card") || t.classList.contains("lnk")) { if (ideas.get(t.dataset.id)?.deleted) return; openIdea(t.dataset.id); return; }
+  if (t.dataset.f) { filt[t.dataset.f] = t.dataset.v || null; render(); return; }
+  if (t.dataset.big !== undefined) { const p = photos[+t.dataset.big]; if (p) { $("lbi").src = p.full || p.thumb; $("lb").hidden = false; } return; }
+  if (t.id === "upz") { $("fF").click(); return; }
+  if (t.dataset.rm !== undefined) { const [p] = photos.splice(+t.dataset.rm, 1); if (p && p.id) removed.push(p.id); drawPh(); $("upm").textContent = "Kliknij Zapisz, żeby zatwierdzić."; return; }
+  if (t.dataset.restore) {
+    if (needName()) return; const i = ideas.get(t.dataset.restore); if (!i) return; t.disabled = true;
+    try { await updateDoc(doc(db, "ideas", i.id), { deleted: false, log: addLog(i, "przywrócenie") }); } catch (err) { t.disabled = false; } return;
+  }
+  if (t.id === "seed") { t.disabled = true; await seed(); return; }
+  if (t.id === "tBoard" || t.id === "tHist") {
+    const h = t.id === "tHist"; $("tBoard").setAttribute("aria-selected", !h); $("tHist").setAttribute("aria-selected", h); $("board").hidden = h; $("hist").hidden = !h; return;
+  }
+});
+$("bX").onclick = closeDlg;
+$("ov").addEventListener("click", e => { if (e.target.id === "ov") closeDlg(); });
+$("lb").onclick = () => { $("lb").hidden = true; };
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { if (!$("lb").hidden) $("lb").hidden = true; else if (!$("ov").hidden) closeDlg(); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.id === "upz") { e.preventDefault(); $("fF").click(); }
+});
+$("fP").onchange = () => fillAreas(+$("fP").value, $("fA").value);
+$("fm").addEventListener("submit", save);
+$("fF").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+$("ph").addEventListener("dragover", e => { e.preventDefault(); $("upz")?.classList.add("drag"); });
+$("ph").addEventListener("dragleave", () => $("upz")?.classList.remove("drag"));
+$("ph").addEventListener("drop", e => { e.preventDefault(); $("upz")?.classList.remove("drag"); addFiles(e.dataTransfer.files); });
+$("ov").addEventListener("paste", e => { const f = [...(e.clipboardData?.files || [])]; if (f.length) { e.preventDefault(); addFiles(f); } });
+let dl = 0;
+$("bDel").onclick = async () => {
+  if (!cur) return;
+  if (!dl) { dl = 1; $("bDel").textContent = "Na pewno usunąć?"; setTimeout(() => { dl = 0; $("bDel").textContent = "Usuń pomysł"; }, 4000); return; }
+  dl = 0; $("bDel").textContent = "Usuń pomysł"; const i = ideas.get(cur);
+  try { await updateDoc(doc(db, "ideas", cur), { deleted: true, log: addLog(i, "usunięcie") }); closeDlg(); } catch (err) { $("sm").textContent = "Nie udało się usunąć."; }
+};
+$("cB").onclick = async () => {
+  const txt = $("cI").value.trim(); if (!txt || !cur || needName()) return; const i = ideas.get(cur); $("cB").disabled = true;
+  try { await updateDoc(doc(db, "ideas", cur), { comments: [...(i.comments || []), { at: Date.now(), who: me, text: txt }].slice(-100), log: addLog(i, "komentarz") }); $("cI").value = ""; }
+  catch (err) { $("sm").textContent = "Nie udało się dodać komentarza."; } finally { $("cB").disabled = false; }
+};
+$("cI").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("cB").click(); } });
+let qt; $("q").addEventListener("input", e => { clearTimeout(qt); qt = setTimeout(() => { q = e.target.value.trim(); render(); }, 150); });
+
+/* ---------- pomysły z maili (jednorazowo, przyciskiem) ---------- */
+const SEED = [
+  [1, "„Kiedyś miałeś tylko to…” – historia Tymbarku na półce", "Ekspozycje dodatkowe", "Jadzia", "Fragment sklepu pokazuje, jak rosło portfolio Tymbarku od lat 90. do dziś: kiedyś kilka smaków, dziś kultowe smaki obok nowych połączeń i wersji bez cukru. Trzeba dopasować do tego, jak naprawdę zmieniały się oferta i wygląd opakowań. Łączy się z „Podróżą w czasie” w Pionie 2."],
+  [2, "Bar degustacyjny „Wybierz swój moment”", "Mocktail bar / degustacje", "Adam Jarowicz", "Gość losuje kartę z codzienną sytuacją (przerwa w pracy, droga, spotkanie ze znajomymi), a obsługa dobiera do niej wariant Tymbark Zero i podaje próbkę. Pokazuje różne smaki i okazje, z którymi można kojarzyć markę. Bliski „Barowi personalizacji nastroju” – można połączyć."],
+  [2, "Bar personalizacji nastroju", "Mocktail bar / degustacje", "Ewa Kupczyk", "Gość wybiera swój dzisiejszy mood: Focus, Chill, Fresh albo Energy. Każdy ma przypisany kolor, smak i wariant produktu. Łączy się z poczęstunkiem."],
+  [2, "Mocktail bar i poczęstunek z produktów", "Mocktail bar / degustacje", "Ewa Kupczyk", "Desery na bazie produktów Maspexu i napoje komponowane na miejscu. Serce strefy chillu z briefu."],
+  [2, "Wyzwanie „Smakuj i dopasuj”", "Gry i aktywacje", "Adam Jarowicz", "Próbki w nieoznaczonych kubkach – zadanie to dopasować je do właściwych butelek.\nWariant A: tylko różne smaki Tymbark Zero.\nWariant B: Tymbark Zero obok porównywalnych produktów konkurencji (dodatkowe pytanie: czy opakowanie pomogło w wyborze?)."],
+  [2, "Podróż w czasie z Tymbarkiem", "Gry i aktywacje", "Jadzia", "Sentymentalna, zabawna strefa, w której spotykają się trzy światy: Tymbark z lat 90. i 2000., nowe odsłony kultowych smaków i zupełnie nowe propozycje.\n- Test smaku: wersja klasyczna kontra nowa, bez cukru.\n- Quiz „Od kiedy znasz ten smak?” – np. od którego roku jest z nami Jabłko-Mięta.\n- „Smak przyszłości?” – nowe, zaskakujące połączenia.\nŁączy się z półką „Kiedyś miałeś tylko to…” w Pionie 1."],
+  [2, "Strefa chillout", "Chill / relaks", "Ewa Kupczyk", "Relaksacyjna muzyka do wyboru na słuchawkach (jak silent disco), siedziska i pufy."],
+  [2, "Strefa zdjęciowa w stylu magazynu lifestyle", "Strefa foto", "Ewa Kupczyk", "Kolorowe tło i designerskie rekwizyty. Gość dostaje zdjęcie w formie okładki magazynu z wybranym przez siebie hasłem."],
+  [2, "Stacja personalizacji gadżetów", "Gadżety", "Ewa Kupczyk", "Gość wybiera kolory, zawieszki i inicjały i tworzy własny przedmiot, np. koszulkę albo torbę."],
+  [2, "Statki i łapa szczęścia", "Gry i aktywacje", "Adam Jarowicz", "Gra na dużej planszy do statków: po wskazaniu pola prowadzący odkrywa, czy jest trafienie, czy pudło. Obok działa łapa szczęścia z nagrodami: produkt, próbka albo drobny gadżet."],
+  [2, "Gry zręcznościowe: Zero refleksu i „Traf do celu”", "Gry i aktywacje", "Adam Jarowicz", "Zero refleksu: uczestnik reaguje na podświetlające się pola lub przyciski i zdobywa punkty w krótkiej rundzie.\nTraf do celu: rzut obręczą lub woreczkiem do celów o różnej punktacji – wynik decyduje o nagrodzie lub próbce."],
+  [2, "Pokój gry TRIKI × Tymbark Zero", "Gry i aktywacje", "Adam Jarowicz", "Osobny pokój w formule TRIKI z własnym wyzwaniem marki („Zero Challenge by Tymbark”). Kapsle jako waluta gry, ranking na żywo, a dla najlepszych produkty i próbki Tymbark Zero. Do sprawdzenia: czy zgodzi się Żabka."],
+  [2, "Oprawa „tajemniczy ogród” albo agroturystyka", "Oprawa / klimat", "Karolina Pepłowska", "Klimat strefy: tajemniczy ogród albo agroturystyka i swojskość. Pasuje też do Pionu 1 jako oprawa całego stoiska. Karolina wysłała zdjęcia referencyjne w mailu – warto je tu dodać."],
+  [2, "Gadżety dla uczestników", "Gadżety", "Ewa Kupczyk", "Saszetka typu crossbody, kolorowe skarpety wyrażające nastrój, koce à la piknikowe, organizer na ładowarki i słuchawki. Gadżety są dla wszystkich uczestników konferencji, nie tylko dla tej strefy."]
+];
+async function seed() {
+  if (ideas.size) return;
+  const b = writeBatch(db), t0 = Date.now();
+  SEED.forEach(([pion, title, area, who, desc], k) => {
+    const at = t0 - k * 60000;
+    b.set(doc(collection(db, "ideas")), { pion, title, area, who, desc, status: "Nowy", photoCount: 0, cover: "", deleted: false, comments: [], createdAt: at, updatedAt: at, log: [{ at, who: "z maili", what: "dodanie pomysłu" }] });
+  });
+  try { await b.commit(); } catch (e) { console.error(e); $("st").textContent = "Nie udało się wczytać pomysłów."; }
+}
+
+/* ---------- start ---------- */
+const cfg = window.firebaseConfig;
+if (!cfg || !cfg.apiKey || cfg.apiKey === "WKLEJ_TUTAJ") {
+  $("setup").hidden = false; $("board").hidden = true; $("st").textContent = "Brak konfiguracji";
+} else {
+  const app = initializeApp(cfg);
+  db = getFirestore(app);
+  const auth = getAuth(app);
+  const tm = setTimeout(() => { $("st").textContent = "Nie można połączyć się z bazą…"; }, 10000);
+  signInAnonymously(auth).catch(e => { console.error(e); clearTimeout(tm); $("st").textContent = "Błąd logowania anonimowego – sprawdź INSTRUKCJA.md, krok 3."; });
+  let started = false;
+  onAuthStateChanged(auth, u => {
+    if (!u || started) return; started = true;
+    onSnapshot(collection(db, "ideas"), s => {
+      clearTimeout(tm); $("st").textContent = "Na żywo";
+      for (const ch of s.docChanges()) { if (ch.type === "removed") ideas.delete(ch.doc.id); else ideas.set(ch.doc.id, { ...ch.doc.data(), id: ch.doc.id }); }
+      loaded = true; render();
+      if (cur && !$("ov").hidden) drawCm();
+    }, e => { console.error(e); clearTimeout(tm); $("st").textContent = "Brak dostępu do bazy – sprawdź reguły (INSTRUKCJA.md, krok 4)."; });
+  });
+  if (!me) askName();
+}

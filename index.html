@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bank pomysłów – Tymbark Zero</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@600;700&family=Archivo:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<div class="hero">
+<div class="tx">
+<p class="kick">Konferencja sprzedażowa Maspex · styczeń 2027</p>
+<h1>Bank pomysłów <span>Tymbark Zero</span></h1>
+<p class="sub">Stoisko dzielimy na dwa piony. Każdy nowy pomysł dodaj od razu do właściwego pionu – z opisem, obszarem i zdjęciami.</p>
+</div>
+<div class="kv" role="img" aria-label="Butelki Tymbark Zero na tle nieba"></div>
+</div>
+<div class="nav">
+<div class="wrap">
+<div class="bar2">
+<div class="tabs" role="tablist">
+<button class="tab" role="tab" id="tBoard" aria-selected="true">Tablica</button>
+<button class="tab" role="tab" id="tHist" aria-selected="false">Historia zmian</button>
+</div>
+<div class="bar" style="flex:1;justify-content:flex-end">
+<input id="q" type="search" placeholder="Szukaj w pomysłach…" aria-label="Szukaj">
+<button class="who" id="who" type="button">Twoje imię</button>
+<span class="state" id="st">Łączenie…</span>
+</div>
+</div>
+</div>
+</div>
+</header>
+
+<div id="setup" class="setup" hidden>
+<h2 style="margin-top:0">Brakuje konfiguracji Firebase</h2>
+<p>Wklej swój <code>firebaseConfig</code> do pliku <code>config.js</code> – instrukcja jest w pliku <code>INSTRUKCJA.md</code>.</p>
+</div>
+
+<main id="board">
+<div class="cols">
+<section class="col" data-p="1">
+<div class="colh"><div><span class="num">Pion 1</span><h2>Perfect Store Maspex</h2></div><button class="add" data-add="1">+ Dodaj pomysł</button></div>
+<p class="d">Zaaranżowane półki z całym ASO, materiałami POSM i narzędziami egzekucji. Najlepiej z odtworzoną strefą kasy, lodówką i ekspozycjami dodatkowymi (sklep pokazowy ok. 50 m²).</p>
+<div class="chips" id="f1"></div>
+<div class="cards" id="c1"><div class="empty">Wczytywanie pomysłów…</div></div>
+</section>
+<section class="col" data-p="2">
+<div class="colh"><div><span class="num">Pion 2</span><h2>Strefa experience Tymbark 0</h2></div><button class="add" data-add="2">+ Dodaj pomysł</button></div>
+<p class="d">Świat, do którego przenosi Tymbark 0: wellness, zdrowie, chill. Pokazujemy lifestyle’owe benefity dla konsumenta – strefa chillu, np. z mocktail barem.</p>
+<div class="chips" id="f2"></div>
+<div class="cards" id="c2"><div class="empty">Wczytywanie pomysłów…</div></div>
+</section>
+</div>
+</main>
+
+<section id="hist" hidden>
+<h2>Historia zmian</h2>
+<p class="cnt" style="color:var(--mute);margin:0">Kto, kiedy i co zmienił. Usunięte pomysły można stąd przywrócić.</p>
+<ul class="hl" id="hl"></ul>
+</section>
+
+<div class="ov" id="ov" hidden>
+<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dt">
+<h2 id="dt">Pomysł</h2>
+<form id="fm">
+<div class="fr"><label for="fT">Pomysł (krótka nazwa)</label><input id="fT" required maxlength="160"></div>
+<div class="g2">
+<div class="fr"><label for="fP">Pion</label><select id="fP"><option value="1">Pion 1 – Perfect Store</option><option value="2">Pion 2 – Tymbark 0</option></select></div>
+<div class="fr"><label for="fA">Obszar</label><select id="fA"></select></div>
+<div class="fr"><label for="fS">Status</label><select id="fS"></select></div>
+</div>
+<div class="fr"><label for="fD">Na czym polega – jak to ma wyglądać i działać</label><textarea id="fD" maxlength="6000"></textarea></div>
+<div class="fr"><label for="fW">Zgłasza</label><input id="fW" maxlength="80"></div>
+<div class="fr"><label>Zdjęcia, szkice, referencje (możesz też wkleić zdjęcie do opisu)</label>
+<div class="ph" id="ph"></div>
+<input type="file" id="fF" accept="image/*" multiple hidden>
+<span class="msg" id="upm"></span>
+</div>
+<div class="acts"><button type="button" class="del" id="bDel">Usuń pomysł</button><span class="msg" id="sm"></span><div style="display:flex;gap:8px"><button type="button" class="sm" id="bX">Zamknij</button><button class="pri" id="bS">Zapisz</button></div></div>
+</form>
+<div id="cmw"><hr><div class="fr"><label for="cI">Komentarze</label><ul class="cm" id="cm"></ul><div class="crow"><input id="cI" placeholder="Dopisz komentarz…" maxlength="1000"><button class="sm" id="cB" type="button">Dodaj</button></div></div></div>
+</div>
+</div>
+
+<div class="ov" id="nov" hidden>
+<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="nt" style="max-width:440px">
+<h2 id="nt">Jak masz na imię?</h2>
+<p class="msg" style="margin-top:-6px">Imię pojawi się przy Twoich pomysłach, komentarzach i w historii zmian. Zapamiętamy je w tej przeglądarce.</p>
+<form id="nfm"><div class="fr"><label for="nI">Imię i nazwisko</label><input id="nI" required maxlength="60" autocomplete="name"></div>
+<div class="acts" style="justify-content:flex-end"><button class="pri">Gotowe</button></div></form>
+</div>
+</div>
+<div class="lb" id="lb" hidden><img id="lbi" alt=""></div>
+
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
