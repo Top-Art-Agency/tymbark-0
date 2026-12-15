@@ -72,7 +72,27 @@ function renderHist() {
 
 /* ---------- okno pomysłu ---------- */
 function fillAreas(p, v) { $("fA").innerHTML = AREAS[p].map(a => "<option" + (a === v ? " selected" : "") + ">" + esc(a) + "</option>").join(""); }
+function drawView() {
+  $("vph").innerHTML = photos.map((p, k) => '<figure><img alt="Zdjęcie ' + (k + 1) + '" src="' + esc(p.thumb) + '" data-big="' + k + '"></figure>').join("");
+}
+function setMode(edit) {
+  const i = cur ? ideas.get(cur) : null;
+  $("vw").hidden = edit; $("fm").hidden = !edit;
+  if (!edit && i) {
+    $("dt").textContent = i.title;
+    $("vmeta").innerHTML = '<span class="tag">Pion ' + esc(i.pion) + '</span><span class="tag">' + esc(i.area || "Inne") + '</span><span class="pill s-' + esc((i.status || "Nowy").replace(/ /g, "-")) + '">' + esc(i.status || "Nowy") + "</span>" +
+      (i.who ? "<span>Zgłasza: " + esc(i.who) + "</span>" : "") + (i.updatedAt ? "<span>Zmiana: " + esc(fmt(i.updatedAt)) + "</span>" : "");
+    $("vdesc").textContent = i.desc || "";
+    drawView();
+    setTimeout(() => $("vE").focus(), 30);
+  } else {
+    $("dt").textContent = i ? "Edycja pomysłu" : "Nowy pomysł – Pion " + $("fP").value;
+    $("bX").textContent = i ? "Anuluj" : "Zamknij";
+    setTimeout(() => $("fT").focus(), 30);
+  }
+}
 function drawPh() {
+  if (!$("vw").hidden) drawView();
   $("ph").innerHTML = photos.map((p, k) => '<figure><img alt="Zdjęcie ' + (k + 1) + '" src="' + esc(p.thumb) + '" data-big="' + k + '"><button type="button" class="x" data-rm="' + k + '" aria-label="Usuń zdjęcie">×</button></figure>').join("") +
     '<div class="up" id="upz" tabindex="0" role="button">+ Dodaj zdjęcia<br>(kliknij, upuść lub wklej)</div>';
 }
@@ -84,13 +104,13 @@ function drawCm() {
 async function openIdea(id, p) {
   if (needName()) return;
   cur = id || null; const i = id ? ideas.get(id) : null;
-  $("dt").textContent = i ? "Pomysł" : "Nowy pomysł – Pion " + p;
   $("fT").value = i?.title || ""; $("fD").value = i?.desc || ""; $("fW").value = i ? (i.who || "") : me;
   const pp = i ? i.pion : p; $("fP").value = String(pp); fillAreas(pp, i?.area || AREAS[pp][0]);
   $("fS").innerHTML = STAT.map(s => "<option" + (s === (i?.status || "Nowy") ? " selected" : "") + ">" + s + "</option>").join("");
   photos = []; removed = []; drawPh(); $("upm").textContent = ""; $("sm").textContent = "";
   $("bDel").hidden = !i; $("cmw").hidden = !i; if (i) drawCm();
-  $("ov").hidden = false; setTimeout(() => (i ? $("bX") : $("fT")).focus(), 30);
+  document.querySelector(".dlg").dataset.p = pp;
+  $("ov").hidden = false; setMode(!i);
   if (i && i.photoCount) {
     $("upm").textContent = "Wczytywanie zdjęć…";
     try {
@@ -179,7 +199,9 @@ document.addEventListener("click", async e => {
     const h = t.id === "tHist"; $("tBoard").setAttribute("aria-selected", !h); $("tHist").setAttribute("aria-selected", h); $("board").hidden = h; $("hist").hidden = !h; return;
   }
 });
-$("bX").onclick = closeDlg;
+$("bX").onclick = () => { if (cur) { openIdea(cur); } else closeDlg(); };
+$("vX").onclick = closeDlg;
+$("vE").onclick = () => setMode(true);
 $("ov").addEventListener("click", e => { if (e.target.id === "ov") closeDlg(); });
 $("lb").onclick = () => { $("lb").hidden = true; };
 document.addEventListener("keydown", e => {
