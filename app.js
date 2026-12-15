@@ -55,8 +55,10 @@ function render() {
       (!ql || [i.title, i.desc, i.who, i.area].join(" ").toLowerCase().includes(ql))).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     $("c" + p).innerHTML = list.length ? list.map(card).join("") :
       '<div class="empty">' + (ql || filt[p] ? "Nic nie pasuje do filtra." : "Jeszcze nie ma pomysłów. Dodaj pierwszy!") +
-      (!total && p === 1 ? '<br><button class="seed" id="seed" type="button">Wczytaj 14 pomysłów z maili</button>' : "") + "</div>";
+      "</div>";
   }
+  const m = missing().length;
+  $("seedbar").innerHTML = m ? '<button class="seed" id="seed" type="button">Wczytaj ' + m + (total ? " nowych pomysłów z listy" : " pomysłów z maili i listy") + "</button>" : "";
   renderHist();
 }
 function renderHist() {
@@ -221,14 +223,23 @@ const SEED = [
   [2, "Gry zręcznościowe: Zero refleksu i „Traf do celu”", "Gry i aktywacje", "Adam Jarowicz", "Zero refleksu: uczestnik reaguje na podświetlające się pola lub przyciski i zdobywa punkty w krótkiej rundzie.\nTraf do celu: rzut obręczą lub woreczkiem do celów o różnej punktacji – wynik decyduje o nagrodzie lub próbce."],
   [2, "Pokój gry TRIKI × Tymbark Zero", "Gry i aktywacje", "Adam Jarowicz", "Osobny pokój w formule TRIKI z własnym wyzwaniem marki („Zero Challenge by Tymbark”). Kapsle jako waluta gry, ranking na żywo, a dla najlepszych produkty i próbki Tymbark Zero. Do sprawdzenia: czy zgodzi się Żabka."],
   [2, "Oprawa „tajemniczy ogród” albo agroturystyka", "Oprawa / klimat", "Karolina Pepłowska", "Klimat strefy: tajemniczy ogród albo agroturystyka i swojskość. Pasuje też do Pionu 1 jako oprawa całego stoiska. Karolina wysłała zdjęcia referencyjne w mailu – warto je tu dodać."],
-  [2, "Gadżety dla uczestników", "Gadżety", "Ewa Kupczyk", "Saszetka typu crossbody, kolorowe skarpety wyrażające nastrój, koce à la piknikowe, organizer na ładowarki i słuchawki. Gadżety są dla wszystkich uczestników konferencji, nie tylko dla tej strefy."]
+  [2, "Gadżety dla uczestników", "Gadżety", "Ewa Kupczyk", "Saszetka typu crossbody, kolorowe skarpety wyrażające nastrój, koce à la piknikowe, organizer na ładowarki i słuchawki. Gadżety są dla wszystkich uczestników konferencji, nie tylko dla tej strefy."],
+  [2, "Koncepcja: „Wejdź do Świata Zero”", "Oprawa / klimat", "", "Strefa doświadczeń, w której nowy wariant można nie tylko poznać, ale też spróbować, pobawić się nim, stworzyć coś własnego i podzielić się tym z innymi. Przekaz: wariant bez cukru to kolejna możliwość wyboru, a nie kompromis smakowy.\nTrzy filary:\n1. Doświadczenie marki – strefy aktywacji.\n2. Sampling i degustacja – możliwość spróbowania napoju.\n3. Zabawa i zaangażowanie – gry, wyzwania, personalizacja."],
+  [2, "Strefa Smaku: „Czy rozpoznasz różnicę?”", "Mocktail bar / degustacje", "", "Degustacja klasycznego i nowego wariantu, test smakowy w ciemno, rozpoznawanie smaku. Blisko „Smakuj i dopasuj” i testu smaku z „Podróży w czasie” – można połączyć."],
+  [2, "Strefa kreatywna: „Zaprojektuj swoje Zero”", "Gadżety", "", "Personalizacja etykiety, własna grafika lub hasło, druk spersonalizowanej naklejki lub etykiety na miejscu. Do tego personalizowane butelki wielokrotnego użytku z logo Tymbark."],
+  [2, "Strefa Fun: „Zero Nudy”", "Gry i aktywacje", "", "Reakcjomat, gra świetlna z przyciskami, interaktywny quiz o smakach, mini wyzwania zręcznościowe. Blisko „Zero refleksu” i „Traf do celu”."],
+  [2, "Strefa samplingowa: „Spróbuj Nowego Zero”", "Mocktail bar / degustacje", "", "Dedykowany bar, w którym Tymbark Zero jest serwowany w formie koktajli. Pasuje do mocktail baru z briefu."],
+  [2, "Zero Challenge – strefa sportowo-rekreacyjna", "Gry i aktywacje", "", "Strefa piłkarska, koszykówka, tor przeszkód, refleksomierz, strefa tańca."],
+  [2, "Strefa „Archiwum Zero”", "Oprawa / klimat", "", "Strefa pokazująca historię marki Tymbark i jej ewolucję. Łączy się z „Podróżą w czasie” i z półką „Kiedyś miałeś tylko to…” w Pionie 1."],
+  [2, "Zero Prize – odbierz nagrodę", "Gadżety", "", "Punkt odbioru nagród za udział w aktywnościach strefy."]
 ];
+const missing = () => { const have = new Set([...ideas.values()].map(i => i.title)); return SEED.filter(x => !have.has(x[1])); };
 async function seed() {
-  if (ideas.size) return;
+  const list = missing(); if (!list.length) return;
   const b = writeBatch(db), t0 = Date.now();
-  SEED.forEach(([pion, title, area, who, desc], k) => {
+  list.forEach(([pion, title, area, who, desc], k) => {
     const at = t0 - k * 60000;
-    b.set(doc(collection(db, "ideas")), { pion, title, area, who, desc, status: "Nowy", photoCount: 0, cover: "", deleted: false, comments: [], createdAt: at, updatedAt: at, log: [{ at, who: "z maili", what: "dodanie pomysłu" }] });
+    b.set(doc(collection(db, "ideas")), { pion, title, area, who, desc, status: "Nowy", photoCount: 0, cover: "", deleted: false, comments: [], createdAt: at, updatedAt: at, log: [{ at, who: who || "z listy pomysłów", what: "dodanie pomysłu" }] });
   });
   try { await b.commit(); } catch (e) { console.error(e); $("st").textContent = "Nie udało się wczytać pomysłów."; }
 }
